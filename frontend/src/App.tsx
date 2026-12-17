@@ -1,0 +1,105 @@
+import { useEffect, useState, type FormEvent } from 'react'
+
+const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+
+type Payment = { id: string; time: string; amount: number | string; receiver: string; category: string }
+type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; alert_id?: number }
+
+const rupees = (n: number | string) => '₹' + Number(n).toLocaleString('en-IN')
+const words = { safe: 'Looks safe', unsure: 'Be careful', danger: 'High risk' }
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(API + path, body === undefined ? undefined : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`The backend answered ${res.status}`)
+  return res.json()
+}
+
+export default function App() {
+  const [payments, setPayments] = useState<Payment[]>([])
+  const [alert, setAlert] = useState<Result | null>(null)
+  const [verdict, setVerdict] = useState<Result | null>(null)
+  const [note, setNote] = useState('')
+
+  const fail = () => setNote('Cannot reach the backend. Is it running on port 8000?')
+  const load = () => call<Payment[]>('/transactions?limit=12').then(setPayments).catch(fail)
+  useEffect(() => { load() }, [])
+
+  async function simulate() {
+    setNote('')
+    try { setAlert(await call<Result>('/simulate', {})) } catch { fail() }
+  }
+
+  async function decide(decision: 'block' | 'this_was_me') {
+    try {
+      await call('/feedback', { alert_id: alert!.alert_id, decision })
+      setNote(decision === 'block' ? 'Payment blocked.' : 'Payment allowed. We will remember this receiver.')
+      setAlert(null)
+      load()
+    } catch { fail() }
+  }
+
+  async function check(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setNote('')
+    const f = new FormData(e.currentTarget)
+    try {
+      setVerdict(await call<Result>('/check', {
+        amount: Number(f.get('amount')), receiver: f.get('receiver'), message: f.get('message'),
+      }))
+    } catch { fail() }
+  }
+
+  return (
+    <main>
+      <header>
+        <h1>RedComet</h1>
+        <button onClick={simulate}>Simulate a scam</button>
+      </header>
+      {note && <p className="note" role="status">{note}</p>}
+
+      {alert && (
+        <section className={`card ${alert.level}`} role="alert">
+          <h2>{words[alert.level]} · {alert.score}/100 · payment held</h2>
+          <ul>{alert.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          <button className="block" onClick={() => decide('block')}>Block payment</button>
+          <button onClick={() => decide('this_was_me')}>This was me</button>
+        </section>
+      )}
+
+      <div className="columns">
+        <section className="card">
+          <h2>Check before you pay</h2>
+          <form onSubmit={check} onChange={() => setVerdict(null)}>
+            <label>Amount (₹)<input name="amount" type="number" min="1" required /></label>
+            <label>UPI ID<input name="receiver" minLength={3} required /></label>
+            <label>Message you received (optional)<textarea name="message" rows={3} /></label>
+            <button type="submit">Check</button>
+          </form>
+          {verdict && (
+            <div className={`verdict ${verdict.level}`} role="status">
+              <strong>{words[verdict.level]} · {verdict.score}/100</strong>
+              <ul>{verdict.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <h2>Recent payments</h2>
+          <table>
+            <tbody>
+              {payments.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.receiver}<small>{new Date(p.time).toLocaleString('en-IN')}</small></td>
+                  <td>{rupees(p.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </div>
+      <p className="small">Demo with made-up data. No real bank is connected.</p>
+    </main>
+  )
+}
