@@ -37,7 +37,10 @@ def explain(result, payment, message=""):
     prompt = (
         "You help ordinary people, including elderly users, avoid payment scams. "
         "Write 2 or 3 short, calm sentences in simple English explaining the warning below. "
-        "Use ONLY these facts. Do not invent anything. Do not use bullet points.\n"
+        "Use ONLY these facts. Do not invent anything. Do not use bullet points. "
+        "You cannot be sure it is a scam, so say things like 'this looks like' or 'this may be', never that it definitely is. "
+        "The hour is when the PAYMENT is being made, not when any message was sent. Do not guess when the message arrived. "
+        "Finish by telling the person what to do now, for example not to pay and to check with the real company.\n"
         f"Warning level: {result['level']}\nAmount: Rs {payment['amount']:.0f}\n"
         f"Receiver: {payment['receiver']}\nHour of day: {payment['time'].hour}\n"
         f"Message received: {message or 'none'}\nReasons found: {'; '.join(result['reasons'])}"
