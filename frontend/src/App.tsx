@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '')
 
 type Payment = { id: string; time: string; amount: number | string; receiver: string; category: string }
-type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; alert_id?: number }
+type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; explanation?: string; alert_id?: number }
 
 const rupees = (n: number | string) => '₹' + Number(n).toLocaleString('en-IN')
 const words = { safe: 'Looks safe', unsure: 'Be careful', danger: 'High risk' }
@@ -81,6 +81,7 @@ export default function App() {
       {alert && (
         <section className={`card ${alert.level}`} role="alert">
           <h2>{words[alert.level]} · {alert.score}/100 · payment held</h2>
+          {alert.explanation && <p>{alert.explanation}</p>}
           <ul>{alert.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
           <button className="block" onClick={() => decide('block')}>Block payment</button>
           <button onClick={() => decide('this_was_me')}>This was me</button>
@@ -99,6 +100,7 @@ export default function App() {
           {verdict && (
             <div className={`verdict ${verdict.level}`} role="status">
               <strong>{words[verdict.level]} · {verdict.score}/100</strong>
+              {verdict.explanation && <p>{verdict.explanation}</p>}
               <ul>{verdict.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
             </div>
           )}

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 import store
 from detector import assess, load_history, train
+from explain import explain
 
 app = FastAPI(title="RedComet")
 # websites allowed to call this server; online, set ALLOWED_ORIGINS to the Vercel address
@@ -88,7 +89,9 @@ def transactions(limit: int = 20):
 @app.post("/check")
 def check(p: Payment):
     """Check before you pay. Nothing is saved."""
-    return assess(as_payment(p), history, model, p.message, trusted)
+    payment = as_payment(p)
+    result = assess(payment, history, model, p.message, trusted)
+    return {**result, "explanation": explain(result, payment, p.message)}
 
 
 @app.post("/transactions")
@@ -98,14 +101,14 @@ def add(p: Payment):
     result = assess(payment, history, model, p.message, trusted)
     if result["level"] == "safe":
         save_payment(payment)
-        return {**result, "status": "recorded"}
+        return {**result, "explanation": explain(result, payment), "status": "recorded"}
     if store.enabled:
         row = {**payment, "time": payment["time"].isoformat(), "status": "held", **result}
         alert_id = store.insert("alerts", row)["id"]
     else:
         alert_id = len(alerts) + 1
     alerts[alert_id] = {"payment": payment, "status": "held", **result}
-    return {**result, "status": "held", "alert_id": alert_id}
+    return {**result, "explanation": explain(result, payment, p.message), "status": "held", "alert_id": alert_id}
 
 
 @app.post("/feedback")
