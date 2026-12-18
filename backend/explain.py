@@ -22,6 +22,15 @@ def fallback(result):
     return text
 
 
+def _ask(prompt, quick):
+    body = {"contents": [{"parts": [{"text": prompt}]}]}
+    if quick:  # ask the model to think less, so it answers faster
+        body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": "low"}}
+    return httpx.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
+        headers={"x-goog-api-key": KEY}, timeout=25, json=body)
+
+
 def explain(result, payment, message=""):
     if not KEY or result["level"] == "safe":
         return fallback(result)
@@ -34,11 +43,12 @@ def explain(result, payment, message=""):
         f"Message received: {message or 'none'}\nReasons found: {'; '.join(result['reasons'])}"
     )
     try:
-        res = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-            headers={"x-goog-api-key": KEY}, timeout=8,
-            json={"contents": [{"parts": [{"text": prompt}]}]})
+        res = _ask(prompt, True)
+        if res.status_code == 400:  # this model may not accept the setting; try without it
+            res = _ask(prompt, False)
         res.raise_for_status()
-        return res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        parts = res.json()["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        return text or fallback(result)
     except Exception:
         return fallback(result)

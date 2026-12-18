@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '')
 
 type Payment = { id: string; time: string; amount: number | string; receiver: string; category: string }
-type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; explanation?: string; alert_id?: number }
+type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; explanation?: string; alert_id?: number
+  brief?: { amount: number; receiver: string; hour: number; message: string } }
 
 const rupees = (n: number | string) => '₹' + Number(n).toLocaleString('en-IN')
 const words = { safe: 'Looks safe', unsure: 'Be careful', danger: 'High risk' }
@@ -45,9 +46,22 @@ export default function App() {
     return () => { stop = true }
   }, [])
 
+  // the verdict appears at once; Gemini's clearer explanation replaces the plain sentence when it arrives
+  async function refine(r: Result, set: Dispatch<SetStateAction<Result | null>>) {
+    if (!r.brief || r.level === 'safe') return
+    try {
+      const e = await call<{ explanation: string }>('/explain', { level: r.level, reasons: r.reasons, ...r.brief })
+      set((cur) => (cur === r ? { ...r, explanation: e.explanation } : cur))
+    } catch { /* keep the plain sentence */ }
+  }
+
   async function simulate() {
     setNote('')
-    try { setAlert(await call<Result>('/simulate', {})) } catch { fail() }
+    try {
+      const r = await call<Result>('/simulate', {})
+      setAlert(r)
+      refine(r, setAlert)
+    } catch { fail() }
   }
 
   async function decide(decision: 'block' | 'this_was_me') {
@@ -64,9 +78,11 @@ export default function App() {
     setNote('')
     const f = new FormData(e.currentTarget)
     try {
-      setVerdict(await call<Result>('/check', {
+      const r = await call<Result>('/check', {
         amount: Number(f.get('amount')), receiver: f.get('receiver'), message: f.get('message'),
-      }))
+      })
+      setVerdict(r)
+      refine(r, setVerdict)
     } catch { fail() }
   }
 

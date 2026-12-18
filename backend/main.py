@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 import store
 from detector import assess, load_history, train
-from explain import explain
+from explain import explain, fallback
 
 app = FastAPI(title="RedComet")
 # websites allowed to call this server; online, set ALLOWED_ORIGINS to the Vercel address
@@ -71,6 +71,20 @@ def public(row):
     return {k: v for k, v in row.items() if k != "is_fraud"}
 
 
+class ExplainIn(BaseModel):
+    level: str
+    reasons: list[str] = []
+    amount: float
+    receiver: str
+    hour: int = 12
+    message: str = ""
+
+
+def brief(payment, message=""):
+    return {"amount": payment["amount"], "receiver": payment["receiver"],
+            "hour": payment["time"].hour, "message": message}
+
+
 def as_payment(p: Payment):
     when = (p.time or datetime.now()).replace(tzinfo=None)
     return {"time": when, "amount": p.amount, "receiver": p.receiver, "category": p.category}
@@ -91,7 +105,7 @@ def check(p: Payment):
     """Check before you pay. Nothing is saved."""
     payment = as_payment(p)
     result = assess(payment, history, model, p.message, trusted)
-    return {**result, "explanation": explain(result, payment, p.message)}
+    return {**result, "explanation": fallback(result), "brief": brief(payment, p.message)}
 
 
 @app.post("/transactions")
@@ -101,14 +115,25 @@ def add(p: Payment):
     result = assess(payment, history, model, p.message, trusted)
     if result["level"] == "safe":
         save_payment(payment)
-        return {**result, "explanation": explain(result, payment), "status": "recorded"}
+        return {**result, "explanation": fallback(result), "brief": brief(payment), "status": "recorded"}
     if store.enabled:
         row = {**payment, "time": payment["time"].isoformat(), "status": "held", **result}
         alert_id = store.insert("alerts", row)["id"]
     else:
         alert_id = len(alerts) + 1
     alerts[alert_id] = {"payment": payment, "status": "held", **result}
-    return {**result, "explanation": explain(result, payment, p.message), "status": "held", "alert_id": alert_id}
+    return {**result, "explanation": fallback(result), "brief": brief(payment, p.message),
+            "status": "held", "alert_id": alert_id}
+
+
+@app.post("/explain")
+def explain_endpoint(e: ExplainIn):
+    """Slower: asks Gemini for a clearer explanation. The website calls this after showing the verdict."""
+    if e.level not in ("safe", "unsure", "danger"):
+        raise HTTPException(400, "bad level")
+    payment = {"amount": e.amount, "receiver": e.receiver,
+               "time": datetime.now().replace(hour=min(max(e.hour, 0), 23))}
+    return {"explanation": explain({"level": e.level, "reasons": e.reasons}, payment, e.message)}
 
 
 @app.post("/feedback")
