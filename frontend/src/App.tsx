@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 
-const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '')
 
 type Payment = { id: string; time: string; amount: number | string; receiver: string; category: string }
 type Result = { score: number; level: 'safe' | 'unsure' | 'danger'; reasons: string[]; alert_id?: number }
@@ -22,9 +22,28 @@ export default function App() {
   const [verdict, setVerdict] = useState<Result | null>(null)
   const [note, setNote] = useState('')
 
-  const fail = () => setNote('Cannot reach the backend. Is it running on port 8000?')
+  const fail = () => setNote('Cannot reach the server. Please try again in a minute.')
   const load = () => call<Payment[]>('/transactions?limit=12').then(setPayments).catch(fail)
-  useEffect(() => { load() }, [])
+
+  // a free server sleeps when unused, so the first visit keeps trying while it wakes up
+  useEffect(() => {
+    let stop = false
+    async function connect() {
+      for (let attempt = 0; attempt < 12 && !stop; attempt++) {
+        try {
+          setPayments(await call<Payment[]>('/transactions?limit=12'))
+          setNote('')
+          return
+        } catch {
+          setNote('Waking up the server. This can take about a minute…')
+          await new Promise((done) => setTimeout(done, 8000))
+        }
+      }
+      if (!stop) fail()
+    }
+    connect()
+    return () => { stop = true }
+  }, [])
 
   async function simulate() {
     setNote('')

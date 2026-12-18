@@ -1,21 +1,56 @@
 """The backend. Run: uvicorn main:app --reload"""
+import os
 from datetime import datetime
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import store
 from detector import assess, load_history, train
 
 app = FastAPI(title="RedComet")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+# websites allowed to call this server; online, set ALLOWED_ORIGINS to the Vercel address
+origins = os.getenv("ALLOWED_ORIGINS", "").split(",")
+app.add_middleware(CORSMiddleware,
+                   allow_origins=["http://localhost:5173"] + [o.strip().rstrip("/") for o in origins if o.strip()],
                    allow_methods=["*"], allow_headers=["*"])
 
-# Kept in memory for now; we move this to the database next
 history = load_history()
 model = train(history)
 alerts = {}
 trusted = set()
+
+
+def remember(payment):
+    history.append({"id": str(len(history) + 1), **payment, "is_fraud": 0})
+
+
+def load_saved():
+    """Bring back what was saved before the last restart."""
+    for r in store.rows("payments"):
+        remember({"time": datetime.fromisoformat(r["time"]), "amount": float(r["amount"]),
+                  "receiver": r["receiver"], "category": r["category"]})
+    for r in store.rows("alerts"):
+        payment = {"time": datetime.fromisoformat(r["time"]), "amount": float(r["amount"]),
+                   "receiver": r["receiver"], "category": r["category"]}
+        alerts[r["id"]] = {"payment": payment, "status": r["status"]}
+        if r["status"] == "allowed":
+            trusted.add(r["receiver"])
+    history.sort(key=lambda p: p["time"])
+
+
+def save_payment(payment):
+    if store.enabled:
+        store.insert("payments", {**payment, "time": payment["time"].isoformat()})
+    remember(payment)
+
+
+if store.enabled:
+    load_saved()
+    print("Database: connected to Supabase")
+else:
+    print("Database: not set up, keeping data in memory")
 
 
 class Payment(BaseModel):
@@ -40,6 +75,11 @@ def as_payment(p: Payment):
     return {"time": when, "amount": p.amount, "receiver": p.receiver, "category": p.category}
 
 
+@app.get("/")
+def status():
+    return {"app": "RedComet", "database": store.enabled}
+
+
 @app.get("/transactions")
 def transactions(limit: int = 20):
     return [public(r) for r in history[::-1][:limit]]
@@ -57,9 +97,13 @@ def add(p: Payment):
     payment = as_payment(p)
     result = assess(payment, history, model, p.message, trusted)
     if result["level"] == "safe":
-        history.append({"id": str(len(history) + 1), **payment, "is_fraud": 0})
+        save_payment(payment)
         return {**result, "status": "recorded"}
-    alert_id = len(alerts) + 1
+    if store.enabled:
+        row = {**payment, "time": payment["time"].isoformat(), "status": "held", **result}
+        alert_id = store.insert("alerts", row)["id"]
+    else:
+        alert_id = len(alerts) + 1
     alerts[alert_id] = {"payment": payment, "status": "held", **result}
     return {**result, "status": "held", "alert_id": alert_id}
 
@@ -69,15 +113,17 @@ def feedback(f: Feedback):
     alert = alerts.get(f.alert_id)
     if not alert or alert["status"] != "held":
         raise HTTPException(404, "No held payment with that id")
-    if f.decision == "block":
-        alert["status"] = "blocked"
-    elif f.decision == "this_was_me":
-        alert["status"] = "allowed"
-        trusted.add(alert["payment"]["receiver"])
-        history.append({"id": str(len(history) + 1), **alert["payment"], "is_fraud": 0})
-    else:
+    statuses = {"block": "blocked", "this_was_me": "allowed"}
+    if f.decision not in statuses:
         raise HTTPException(400, "decision must be block or this_was_me")
-    return {"status": alert["status"]}
+    status = statuses[f.decision]
+    if status == "allowed":
+        save_payment(alert["payment"])
+        trusted.add(alert["payment"]["receiver"])
+    if store.enabled:
+        store.update("alerts", f.alert_id, {"status": status})
+    alert["status"] = status
+    return {"status": status}
 
 
 @app.post("/simulate")
