@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 import store
 from detector import assess, load_history, train
 from explain import explain, fallback
+from insights import build as build_insights
 
 app = FastAPI(title="RedComet")
 # websites allowed to call this server; online, set ALLOWED_ORIGINS to the Vercel address
@@ -93,6 +94,12 @@ def as_payment(p: Payment):
 @app.get("/")
 def status():
     return {"app": "RedComet", "database": store.enabled}
+
+
+@app.get("/insights")
+def insights():
+    """Spending totals, categories, regular payments and past payments that look unusual."""
+    return build_insights(history, model)
 
 
 @app.get("/transactions")

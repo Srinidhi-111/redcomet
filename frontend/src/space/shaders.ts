@@ -42,27 +42,84 @@ void main(){
   gl_FragColor = vec4(pow(c, vec3(2.2)), 1.);
 }`
 
-// One shader for every planet surface: a colour ramp driven by noise.
+// One shader for every planet surface. uMode: 0 = land and ocean, 1 = glowing cracks, 2 = gas giant bands, 3 = craters.
 export const planetFrag = `varying vec2 vUv;
-uniform vec3 uC[5]; uniform float uP[5]; uniform float uScale; uniform float uBand; uniform float uMode;
+uniform vec3 uC[5]; uniform float uP[5]; uniform float uScale; uniform float uBand; uniform float uMode; uniform float uPolar;
 ${noise}
 vec3 ramp(float v){
   vec3 c = uC[0];
   for (int i = 0; i < 4; i++){ float t = clamp((v - uP[i]) / (uP[i+1] - uP[i]), 0., 1.); c = mix(c, uC[i+1], t); }
   return c;
 }
+// craters: x = dark bowl, y = bright rim
+vec2 craters(vec3 p){
+  vec3 i = floor(p), f = fract(p); vec2 acc = vec2(0.);
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++){
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 o = vec3(hash13(i + g), hash13(i + g + 7.1), hash13(i + g + 13.7));
+    float rad = .16 + .3 * hash13(i + g + 3.3);
+    float t = length(g + o - f) / rad;
+    acc.x = max(acc.x, smoothstep(1., .7, t) * (.5 + .5 * hash13(i + g + 5.5)));
+    acc.y = max(acc.y, exp(-pow((t - 1.) * 5., 2.)) * .8);
+  }
+  return acc;
+}
 void main(){
   vec3 d = dirOf(vUv);
-  if (uMode > .5){
+  if (uMode > .5 && uMode < 1.5){
     float e = pow(max(0., 1. - abs(fbm(d * uScale) - .5) * 14.), 2.);
     gl_FragColor = vec4(e, .35 * e, .43 * e, 1.);
     return;
   }
-  float v;
-  if (uBand > 0.){ float v0 = fbm(d * uScale); v = fbm(vec3(d.x * .8, d.y * uBand + v0 * 1.6, d.z * .8)); }
-  else v = fbm(d * uScale);
-  v = clamp((v - .5) * 2.6 + .5, 0., 1.);
-  gl_FragColor = vec4(ramp(v), 1.);
+  if (uMode > 2.5){
+    float base = fbm(d * 3.);
+    vec2 cr = craters(d * 3.2) * .6 + craters(d * 8.) * .4;
+    vec3 col = ramp(clamp(base * 1.5 - .15, 0., 1.));
+    col *= 1. - cr.x * .55; col += cr.y * .16;
+    gl_FragColor = vec4(col, 1.);
+    return;
+  }
+  if (uMode > 1.5){
+    float t = fbm(d * vec3(3., 9., 3.));
+    float lat = d.y * uBand + (fbm(d * 3. + 5.) - .5) * .8 + (t - .5) * .35;
+    float v = .5 + .5 * sin(lat * 6.2831853);
+    v = mix(v, fbm(d * vec3(5., 24., 5.)), .35);
+    v = clamp((v - .5) * 1.3 + .5, 0., 1.);
+    gl_FragColor = vec4(ramp(v), 1.);
+    return;
+  }
+  vec3 w = vec3(fbm(d * 1.6), fbm(d * 1.6 + 4.3), fbm(d * 1.6 + 9.1));
+  float e = fbm(d * uScale + w * 1.3) * .75 + fbm(d * uScale * 3. + w) * .25;
+  e = clamp((e - .5) * 2.2 + .5, 0., 1.);
+  vec3 col = ramp(e);
+  float pol = smoothstep(.80, .93, abs(d.y) + (fbm(d * 6.) - .5) * .15) * uPolar;
+  col = mix(col, vec3(.86, .9, .95), pol);
+  gl_FragColor = vec4(col, 1.);
+}`
+
+// Wispy cloud layer for the ocean world. Used as a see-through map on a second sphere.
+export const cloudFrag = `varying vec2 vUv;
+${noise}
+void main(){
+  vec3 d = dirOf(vUv);
+  float w = fbm(d * 2. + 3.);
+  float c = fbm(d * vec3(2.2, 5.5, 2.2) * 1.6 + w * 1.5);
+  c = smoothstep(.5, .78, c);
+  gl_FragColor = vec4(vec3(c), 1.);
+}`
+
+// A soft cloud puff. Several of these make the nebula you can fly into.
+export const puffFrag = `varying vec2 vUv;
+uniform float uSeed;
+${noise}
+void main(){
+  vec2 p = vUv * 2. - 1.;
+  float r = length(p);
+  vec3 q = vec3(p * 1.8, uSeed);
+  float w = fbm(q * 1.5);
+  float v = fbm(q * 2.6 + w * 2.);
+  float m = smoothstep(.28, .8, v) * smoothstep(1., .15, r);
+  gl_FragColor = vec4(vec3(m), 1.);
 }`
 
 export const galaxyVert = `varying vec2 u;
@@ -80,20 +137,20 @@ void main(){
   vec2 q = mat2(cos(tw), -sin(tw), sin(tw), cos(tw)) * u;
   float w = fbm(q * 4.) - .5, w2 = fbm(q * 11. + 3.) - .5;
   float a = atan(q.y, q.x) + w * 1.5 + w2 * .6;
-  float arm = pow(.5 + .5 * cos(a * 2.), 2.6);
-  float minor = pow(.5 + .5 * cos(a * 4. + 1.7), 5.) * .35;
+  float arm = pow(.5 + .5 * cos(a * 2.), 3.4);
+  float minor = pow(.5 + .5 * cos(a * 4. + 1.7), 5.) * .25;
   float arms = clamp(arm + minor, 0., 1.);
   float fall = exp(-r * 2.6) * smoothstep(1., .55, r);
   float clump = smoothstep(.34, .74, fbm(q * 9. + w * 3.));
   float grain = fbm(q * 38.);
   float dust = smoothstep(.42, .68, fbm(q * 13. + w * 4. + 8.)) * pow(.5 + .5 * cos(a * 2. + .95), 3.) * smoothstep(.06, .2, r) * smoothstep(.95, .5, r);
-  vec3 c = vec3(.16, .22, .45) * fall * 1.1;
-  c += mix(vec3(.55, .62, .85), vec3(.28, .46, 1.), smoothstep(.1, .6, r)) * arms * (.25 + clump * 1.5) * (.45 + grain * 1.1) * fall * 2.3;
+  vec3 c = vec3(.10, .15, .36) * fall * .9;
+  c += mix(vec3(.40, .52, .95), vec3(.20, .38, 1.), smoothstep(.1, .6, r)) * arms * (.2 + clump * 1.5) * (.4 + grain * 1.1) * fall * 1.8;
   float knot = smoothstep(.66, .80, fbm(q * 17. + 11.)) * arms * smoothstep(.12, .3, r) * smoothstep(.85, .5, r);
   c += vec3(1., .35, .6) * knot * .8;
   c *= 1. - dust * .95;
-  c += vec3(1., .78, .52) * exp(-r * r / .022) * .62 * (.7 + grain * .6) * (1. - dust * .55);
-  c += vec3(1., .95, .86) * exp(-r * r / .0018) * .8;
+  c += vec3(1., .78, .52) * exp(-r * r / .022) * .40 * (.7 + grain * .6) * (1. - dust * .55);
+  c += vec3(1., .95, .86) * exp(-r * r / .0018) * .5;
   vec2 g = floor(u * 330.); float st = step(.975 - .05 * arms * fall * 3., h(g)) * smoothstep(.5, 0., length(fract(u * 330.) - .5));
   c += mix(vec3(.65, .78, 1.), vec3(1., .86, .66), step(.65, h(g + 3.))) * st * smoothstep(1., .3, r) * (.3 + h(g + 9.)) * (.3 + arms);
   gl_FragColor = vec4(c, 1.);
